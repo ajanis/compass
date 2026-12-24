@@ -1,10 +1,10 @@
 {{define "base-start"}}
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="{{if eq .DefaultTheme "dark"}}dark{{else}}light{{end}}" data-default-theme="{{.DefaultTheme}}" data-mermaid-src="{{static "mermaid.min.js"}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#570df8">
+  {{if .PrimaryColor}}<meta name="theme-color" content="{{.PrimaryColor}}">{{end}}
   {{$siteLogo := logo .Organization.Logo .Organization.Name "organization"}}
   {{if eq $siteLogo.Kind "image"}}
   <link rel="icon" href="{{$siteLogo.URL}}">
@@ -14,44 +14,50 @@
        favicon and saves a network round-trip. */}}
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%232563eb'/%3E%3Ctext x='16' y='21' font-family='system-ui,sans-serif' font-size='14' font-weight='600' fill='white' text-anchor='middle'%3E{{$siteLogo.Text}}%3C/text%3E%3C/svg%3E">
   {{end}}
-  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
   <script>
     // Set the theme as early as possible to avoid a flash of the wrong
     // colors on initial render. Primary color (if any) comes from
     // compass.yaml's ui.primary_color and is rendered server-side as an
     // inline style on <html>, so no client work needed for it.
+    // Fallback order: the user's toggle choice, then ui.default_theme,
+    // then prefers-color-scheme when the default is "system".
     (() => {
+      const root = document.documentElement;
       let stored = null;
       try { stored = localStorage.getItem("compass-theme"); } catch {}
-      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const fallback = root.dataset.defaultTheme;
       const theme = (stored === "light" || stored === "dark")
         ? stored
-        : (prefersDark ? "dark" : "light");
-      document.documentElement.setAttribute("data-theme", theme);
+        : (fallback === "light" || fallback === "dark")
+          ? fallback
+          : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      root.setAttribute("data-theme", theme);
     })();
   </script>
-  <link rel="stylesheet" href="/static/app.css">
-  <link rel="stylesheet" href="/static/chroma.css">
+  <link rel="stylesheet" href="{{static "app.css"}}">
+  <link rel="stylesheet" href="{{static "chroma.css"}}">
   {{if .PrimaryColor}}
   <style>
-    /* Dark variant: same hue, lifted lightness, slightly less chroma.
-       Content: tinted near-white in primary's hue family. */
+    /* Dark variant: same hue, at least 72% lightness and muted chroma so
+       saturated colors don't glare on the dark base. Content is a dark
+       tint for contrast on the lighter fill. */
     :root { --compass-primary: {{.PrimaryColor}}; }
     [data-theme="light"] {
       --color-primary: var(--compass-primary);
       --color-primary-content: oklch(from var(--color-primary) 98% 0.005 h);
     }
     [data-theme="dark"] {
-      --color-primary: oklch(from var(--compass-primary) calc(l + 0.10) calc(c * 0.90) h);
-      --color-primary-content: oklch(from var(--color-primary) 98% 0.005 h);
+      --color-primary: oklch(from var(--compass-primary) max(l, 0.72) calc(c * 0.6) h);
+      --color-primary-content: oklch(from var(--color-primary) 22% 0.03 h);
     }
   </style>
   {{end}}
-  <script src="/static/iconify-icon.min.js" defer></script>
-  <script src="/static/htmx.min.js" defer></script>
-  <script type="module">import Fuse from "/static/fuse.min.mjs"; window.Fuse = Fuse;</script>
-  <script src="/static/app.js" defer></script>
-  <script src="/static/alpine.min.js" defer></script>
+  <script src="{{static "iconify-icon.min.js"}}" defer></script>
+  <script src="{{static "htmx.min.js"}}" defer></script>
+  <script type="module">import Fuse from "{{static "fuse.min.mjs"}}"; window.Fuse = Fuse;</script>
+  <script src="{{static "app.js"}}" defer></script>
+  <script src="{{static "alpine.min.js"}}" defer></script>
   <title>{{if and .Meta.Title (ne .Meta.Title .Organization.Name)}}{{.Meta.Title}} · {{.Organization.Name}}{{else}}{{.Organization.Name}}{{end}}</title>
   <meta name="description" content="{{.Meta.Description}}">
   <meta property="og:site_name" content="{{.Organization.Name}}">
@@ -75,39 +81,39 @@
 {{define "base-end"}}
 </main>
 {{$siteLogo := logo .Organization.Logo .Organization.Name "organization"}}
-<footer class="footer footer-center bg-base-200 text-base-content/60 p-6 mt-12 text-sm">
-  <aside class="flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:justify-center">
-    <a class="link-hover inline-flex items-center gap-2 font-medium text-base-content/80" href="/" aria-label="{{.Organization.Name}} home">
-      {{if .Organization.FullLogo}}
-      {{$fullLogo := logo .Organization.FullLogo .Organization.Name "organization"}}
-      {{if eq $fullLogo.Kind "image"}}
-      <img src="{{$fullLogo.URL}}" alt="{{.Organization.Name}}" class="h-3.5 max-w-24 object-contain" loading="lazy">
-      {{else}}
-      <span>{{$fullLogo.Text}}</span>
-      {{end}}
-      {{else}}
-      {{if eq $siteLogo.Kind "image"}}
-      <span class="avatar"><span class="size-3.5 rounded"><img src="{{$siteLogo.URL}}" alt="" loading="lazy"></span></span>
-      {{else}}
-      <span class="avatar avatar-placeholder"><span class="size-3.5 rounded bg-neutral text-[8px] text-neutral-content">{{$siteLogo.Text}}</span></span>
-      {{end}}
-      <span>{{.Organization.Name}}</span>
-      {{end}}
-    </a>
-    <span class="hidden sm:inline" aria-hidden="true">·</span>
-    <nav class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1" aria-label="Site">
+<footer class="mt-12 border-t border-base-300 bg-base-200 text-sm text-base-content/70">
+  <div class="container mx-auto grid items-center gap-3 px-4 py-5 sm:grid-cols-[1fr_auto_1fr]">
+    <div class="flex items-center justify-center sm:justify-start">
+      <a class="link-hover inline-flex items-center gap-2 font-semibold text-base-content" href="/" aria-label="{{.Organization.Name}} home">
+        {{if .Organization.FullLogo}}
+        {{$fullLogo := logo .Organization.FullLogo .Organization.Name "organization"}}
+        {{if eq $fullLogo.Kind "image"}}
+        <img src="{{$fullLogo.URL}}" alt="{{.Organization.Name}}" class="h-4 max-w-28 object-contain" loading="lazy">
+        {{else}}
+        <span>{{$fullLogo.Text}}</span>
+        {{end}}
+        {{else}}
+        {{if eq $siteLogo.Kind "image"}}
+        <span class="avatar"><span class="size-4 rounded"><img src="{{$siteLogo.URL}}" alt="" loading="lazy"></span></span>
+        {{else}}
+        <span class="avatar avatar-placeholder"><span class="size-4 rounded bg-neutral text-[8px] text-neutral-content">{{$siteLogo.Text}}</span></span>
+        {{end}}
+        <span>{{.Organization.Name}}</span>
+        {{end}}
+      </a>
+    </div>
+    <nav class="flex flex-wrap items-center justify-center gap-x-2 gap-y-1" aria-label="Site">
       <a class="link link-hover" href="/services">Services</a>
-      {{if .DebugVisible}}<a class="link link-hover" href="/debug">Debug</a>{{end}}
+      {{if .DebugVisible}}<span class="text-base-content/30" aria-hidden="true">·</span><a class="link link-hover" href="/debug">Debug</a>{{end}}
       {{range .FooterLinks}}
-      <a class="link link-hover" href="{{.URL}}"{{if .OpensInNewTab}} target="_blank" rel="noopener"{{end}}>{{.Label}}</a>
+      <span class="text-base-content/30" aria-hidden="true">·</span><a class="link link-hover" href="{{.URL}}"{{if .OpensInNewTab}} target="_blank" rel="noopener"{{end}}>{{.Label}}</a>
       {{end}}
     </nav>
-    <span class="hidden sm:inline" aria-hidden="true">·</span>
-    <nav class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1" aria-label="Resources">
-      <a class="link link-hover" href="https://adinhodovic.github.io/compass" target="_blank" rel="noopener">Documentation</a>
-      <a class="link link-hover" href="https://github.com/adinhodovic/compass" target="_blank" rel="noopener">Compass</a>
-    </nav>
-  </aside>
+    <p class="text-center text-xs text-base-content/50 sm:text-right">
+      <a class="link link-hover" href="https://github.com/adinhodovic/compass" target="_blank" rel="noopener">Compass</a>{{with .Version}} {{.}}{{end}}
+      · <a class="link link-hover" href="https://adinhodovic.github.io/compass" target="_blank" rel="noopener">Docs</a>
+    </p>
+  </div>
 </footer>
 <div class="toast toast-end z-50" x-show="toast.show" x-transition>
   <div class="alert alert-success">
@@ -125,7 +131,7 @@
           <input id="command-search" x-ref="commandInput" type="search" class="grow" placeholder="Search services and pages" aria-label="Search services and pages" x-model="query"
             x-on:keydown.arrow-down.prevent="move(1)"
             x-on:keydown.arrow-up.prevent="move(-1)"
-            x-on:keydown.enter.prevent="commit()">
+            x-on:keydown.enter.prevent="commit($event.shiftKey)">
           <kbd class="kbd kbd-sm">esc</kbd>
         </label>
       </div>
@@ -138,17 +144,21 @@
                 <li>
                   <a class="gap-3"
                      x-bind:class="results().indexOf(item) === activeIndex ? 'bg-base-200' : ''"
+                     x-bind:data-command-active="results().indexOf(item) === activeIndex"
                      x-on:mouseenter="activeIndex = results().indexOf(item)"
-                     x-on:click.prevent="select(item)"
-                     href="#">
+                     x-on:click.prevent="select(item, $event.shiftKey)"
+                     x-bind:href="item.url || item.value">
                     <span class="text-base-content/60" x-show="item.type === 'page'" aria-hidden="true">
                       <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg>
                     </span>
-                    <span class="text-base-content/60" x-show="item.type !== 'page'" aria-hidden="true">
-                      <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 8-9-5-9 5 9 5 9-5Z"></path><path d="M3 8v8l9 5 9-5V8"></path><path d="M12 13v8"></path></svg>
-                    </span>
+                    <template x-if="item.type !== 'page' && item.iconURL">
+                      <span class="avatar" aria-hidden="true"><span class="w-5 rounded"><img :src="item.iconURL" alt="" class="object-contain" loading="lazy"></span></span>
+                    </template>
+                    <template x-if="item.type !== 'page' && !item.iconURL">
+                      <span class="avatar avatar-placeholder" aria-hidden="true"><span class="bg-neutral text-neutral-content w-5 rounded text-[10px]" x-text="item.iconText || item.label.charAt(0)"></span></span>
+                    </template>
                     <span class="min-w-0 flex-1 truncate" x-text="item.label"></span>
-                    <span class="badge badge-ghost badge-sm hidden sm:inline-flex" x-text="item.type"></span>
+                    <span class="status shrink-0" x-show="item.status" x-bind:class="item.status === 'up' ? 'status-success' : 'status-error'" role="img" x-bind:aria-label="item.status === 'up' ? 'Up' : 'Down'"></span>
                     <span class="hidden text-xs text-base-content/60 sm:inline" x-show="item.section" x-text="item.section"></span>
                   </a>
                 </li>
@@ -160,6 +170,11 @@
           <li class="menu-disabled px-4 py-3">No matches</li>
         </template>
       </ul>
+      <p class="hidden sm:flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-base-300 px-2 pt-3 text-xs text-base-content/60">
+        <span><kbd class="kbd kbd-xs">↑</kbd> <kbd class="kbd kbd-xs">↓</kbd> move</span>
+        <span><kbd class="kbd kbd-xs">↵</kbd> open service</span>
+        <span><kbd class="kbd kbd-xs">⇧</kbd> <kbd class="kbd kbd-xs">↵</kbd> details</span>
+      </p>
     </div>
     <form method="dialog" class="modal-backdrop" x-on:click="open = false"><button>close</button></form>
   </dialog>

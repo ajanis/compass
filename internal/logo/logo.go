@@ -61,9 +61,11 @@ func Resolve(icon, name, source string) Logo {
 			URL:  selfhstBaseURL + strings.TrimPrefix(icon, "selfhst:") + ".svg",
 		}
 	case strings.Contains(icon, ":"):
+		// Iconify serves SVGs at /{prefix}/{name}.svg.
+		path := strings.Replace(strings.TrimPrefix(icon, "iconify:"), ":", "/", 1)
 		return Logo{
 			Kind: "image",
-			URL:  iconifyBaseURL + strings.TrimPrefix(icon, "iconify:") + ".svg",
+			URL:  iconifyBaseURL + path + ".svg",
 		}
 	default:
 		return Logo{Kind: "text", Text: initials(name)}
@@ -80,6 +82,8 @@ func sourceIcon(source string) string {
 		return "dashboardicons:kubernetes"
 	case strings.Contains(source, compass.SourceTypeTailscale), strings.Contains(source, "tailnet"):
 		return "dashboardicons:tailscale"
+	case strings.Contains(source, compass.SourceTypeNetbird):
+		return "dashboardicons:netbird"
 	case strings.Contains(source, compass.SourceTypeAPI):
 		return "lucide:plug"
 	case strings.Contains(source, compass.SourceTypeStatic), strings.Contains(source, "manual"):

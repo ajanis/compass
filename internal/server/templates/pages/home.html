@@ -1,21 +1,28 @@
 {{define "home"}}{{template "base-start" .}}
 <script type="application/json" id="services-data">{{json .Services}}</script>
 <div x-data="compassHome()" x-init="init()" x-on:keydown.window.slash="focusSearch($event)" x-on:focus-search.window="focusSearch($event)" class="grid gap-5 sm:gap-6">
-  <section>
-    <h1 class="text-2xl font-semibold sm:text-3xl">Services</h1>
-    {{if .Organization.Description}}
-    <p class="text-sm text-base-content/70 mt-1 max-w-3xl">{{.Organization.Description}}</p>
-    {{end}}
+  <section class="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+    <div class="min-w-0">
+      <h1 class="text-2xl font-semibold sm:text-3xl">Services</h1>
+      {{if .Organization.Description}}
+      <p class="text-sm text-base-content/70 mt-1 max-w-3xl">{{.Organization.Description}}</p>
+      {{end}}
+    </div>
     {{$groupNoun := .GroupBy}}{{if eq $groupNoun "tags"}}{{$groupNoun = "tag"}}{{end}}
-    <p class="text-xs text-base-content/60 mt-2">
-      {{len .Services}} service{{if ne (len .Services) 1}}s{{end}} across {{len .GroupNames}} {{$groupNoun}}{{if ne (len .GroupNames) 1}}s{{end}}.
-    </p>
+    <div class="sm:mt-1.5 inline-flex max-w-full flex-wrap items-center gap-2 rounded-box border border-base-300 bg-base-100 px-3 py-1.5 text-xs text-base-content/70 shadow-sm">
+      <p>{{len .Services}} service{{if ne (len .Services) 1}}s{{end}} across {{len .GroupNames}} {{$groupNoun}}{{if ne (len .GroupNames) 1}}s{{end}}</p>
+      {{if or .UpCount .DownCount}}
+      <span class="h-4 w-px bg-base-300" aria-hidden="true"></span>
+      <span class="inline-flex items-center gap-1.5"><span class="status size-2 status-success" aria-hidden="true"></span>{{.UpCount}} up</span>
+      <span class="inline-flex items-center gap-1.5{{if .DownCount}} font-medium text-error{{end}}"><span class="status size-2 status-error" aria-hidden="true"></span>{{.DownCount}} down</span>
+      {{end}}
+    </div>
   </section>
 
   <section class="card bg-base-100 shadow-sm border border-base-300">
     <div class="card-body p-3 sm:p-4 grid gap-4 md:grid-cols-2 md:divide-x md:divide-base-300">
       <div class="md:pr-4">
-        <div class="flex items-center justify-between gap-2 mb-3">
+        <div class="flex min-h-6 items-center justify-between gap-2 mb-3">
           <div class="flex items-center gap-2 text-warning">
             {{icon "solar:star-bold"}}
             <p class="text-xs uppercase tracking-wide text-base-content/70">Pinned</p>
@@ -24,17 +31,18 @@
         </div>
         <div class="flex flex-wrap gap-2">
           <template x-for="service in favoriteServices().slice(0, 6)" :key="service.id">
-            <span class="group flex max-w-full items-center gap-1 rounded-lg bg-base-200 px-2 py-1.5 text-sm transition-colors hover:bg-base-300">
+            <span class="group flex max-w-full items-center gap-1 rounded-md bg-base-content/5 px-2 py-1 text-xs transition-colors hover:bg-base-content/10">
               <a class="flex min-w-0 items-center gap-2" :href="service.url" target="_blank" rel="noopener" x-on:click="trackRecent(service.id)">
+                <span class="status shrink-0" x-show="service.status" x-bind:class="service.status === 'up' ? 'status-success' : 'status-error'" role="img" x-bind:aria-label="service.status === 'up' ? 'Up' : 'Down'"></span>
                 <template x-if="service.iconURL">
-                  <span class="avatar"><span class="w-5 rounded"><img :src="service.iconURL" :alt="service.name + ' logo'" class="object-contain" loading="lazy"></span></span>
+                  <span class="avatar"><span class="w-4 rounded"><img :src="service.iconURL" :alt="service.name + ' logo'" class="object-contain" loading="lazy"></span></span>
                 </template>
                 <template x-if="!service.iconURL">
-                  <span class="avatar avatar-placeholder"><span class="bg-neutral text-neutral-content w-5 rounded text-[10px]" x-text="service.iconText || service.name.charAt(0)"></span></span>
+                  <span class="avatar avatar-placeholder"><span class="bg-neutral text-neutral-content w-4 rounded text-[9px]" x-text="service.iconText || service.name.charAt(0)"></span></span>
                 </template>
                 <span class="min-w-0 leading-tight">
                   <span class="block truncate" x-text="service.name"></span>
-                  <span class="block truncate text-[11px] text-base-content/60" x-show="duplicateServiceName(service)" x-text="service.sourceLabel"></span>
+                  <span class="block truncate text-[11px] text-base-content/60" x-show="duplicateServiceName(service)" x-text="service.sourceName"></span>
                 </span>
               </a>
                <button type="button"
@@ -48,7 +56,7 @@
         </div>
       </div>
       <div class="md:pl-4">
-        <div class="flex items-center justify-between gap-2 mb-3">
+        <div class="flex min-h-6 items-center justify-between gap-2 mb-3">
           <div class="flex items-center gap-2 text-base-content/70">
             {{icon "lucide:history"}}
             <p class="text-xs uppercase tracking-wide text-base-content/70">Recent</p>
@@ -58,17 +66,18 @@
         </div>
         <div class="flex flex-wrap gap-2">
           <template x-for="service in recentServices().slice(0, 6)" :key="service.id">
-            <a class="flex max-w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-base-content/80 transition-colors hover:bg-base-200"
+            <a class="flex max-w-full items-center gap-2 rounded-md bg-base-content/5 px-2 py-1 text-xs transition-colors hover:bg-base-content/10"
                :href="service.url" target="_blank" rel="noopener" x-on:click="trackRecent(service.id)">
+              <span class="status shrink-0" x-show="service.status" x-bind:class="service.status === 'up' ? 'status-success' : 'status-error'" role="img" x-bind:aria-label="service.status === 'up' ? 'Up' : 'Down'"></span>
               <template x-if="service.iconURL">
-                <span class="avatar"><span class="w-5 rounded"><img :src="service.iconURL" :alt="service.name + ' logo'" class="object-contain" loading="lazy"></span></span>
+                <span class="avatar"><span class="w-4 rounded"><img :src="service.iconURL" :alt="service.name + ' logo'" class="object-contain" loading="lazy"></span></span>
               </template>
               <template x-if="!service.iconURL">
-                <span class="avatar avatar-placeholder"><span class="bg-neutral text-neutral-content w-5 rounded text-[10px]" x-text="service.iconText || service.name.charAt(0)"></span></span>
+                <span class="avatar avatar-placeholder"><span class="bg-neutral text-neutral-content w-4 rounded text-[9px]" x-text="service.iconText || service.name.charAt(0)"></span></span>
               </template>
               <span class="min-w-0 leading-tight">
                 <span class="block truncate" x-text="service.name"></span>
-                <span class="block truncate text-[11px] text-base-content/60" x-show="duplicateServiceName(service)" x-text="service.sourceLabel"></span>
+                <span class="block truncate text-[11px] text-base-content/60" x-show="duplicateServiceName(service)" x-text="service.sourceName"></span>
               </span>
             </a>
           </template>
@@ -80,20 +89,20 @@
   </section>
 
   <section class="card bg-base-100 shadow-sm">
-    <div class="card-body p-4 sm:p-6">
+    <div class="card-body gap-2 p-3 sm:p-4">
       <div class="flex items-start justify-between gap-2">
         <div>
           <h2 class="card-title">Filters</h2>
           <p class="text-xs text-base-content/60">
-            <span x-show="q || tags.length || sources.length" x-text="visibleCount() + ' of '"></span>{{len .Services}} service{{if ne (len .Services) 1}}s{{end}}
+            <span x-show="hasFilters()" x-text="visibleCount() + ' of '"></span>{{len .Services}} service{{if ne (len .Services) 1}}s{{end}}
           </p>
         </div>
         <div class="flex shrink-0 items-center gap-1">
           <button class="btn btn-ghost btn-sm" type="button" x-on:click="copy(window.location.href)" aria-label="Copy dashboard view link">{{icon "lucide:link"}}<span class="hidden sm:inline">Share view</span></button>
-          <button class="btn btn-ghost btn-sm" type="button" x-on:click="resetFilters()" x-show="q || tags.length || sources.length">{{icon "lucide:x"}}Clear all</button>
+          <button class="btn btn-ghost btn-sm" type="button" x-on:click="resetFilters()" x-show="hasFilters()">{{icon "lucide:x"}}Clear all</button>
         </div>
       </div>
-      <label class="input w-full mt-4" for="service-search">
+      <label class="input w-full mt-1" for="service-search">
         <span class="sr-only">Search services</span>
         {{icon "lucide:search"}}
         <input id="service-search" x-ref="serviceSearch" type="search" class="grow" placeholder="Search services" aria-label="Search services" x-model.debounce.150ms="q" autocomplete="off">
@@ -135,14 +144,14 @@
               <div class="menu menu-sm mt-2 max-h-56 w-full flex-nowrap overflow-x-hidden overflow-y-auto rounded-box bg-base-100 p-0" role="listbox" aria-label="Tag filters">
                 <template x-for="item in visibleTagOptions()" :key="item">
                   <button type="button"
-                          class="flex w-full min-w-0 items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-base-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                          class="flex w-full min-w-0 items-center justify-between gap-3 rounded-md px-2 py-1 text-left text-sm hover:bg-base-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                           x-bind:aria-pressed="hasTag(item)"
                           x-bind:aria-label="(hasTag(item) ? 'Remove tag filter ' : 'Add tag filter ') + item"
                           x-on:click="toggleTag(item)">
                     <span class="min-w-0 flex-1 truncate" x-text="item"></span>
                     <span class="flex shrink-0 items-center gap-2">
                       <span class="text-xs text-base-content/50" x-text="tagCount(item)"></span>
-                      <span class="badge badge-sm" x-bind:class="hasTag(item) ? 'badge-primary' : 'badge-ghost'" x-text="hasTag(item) ? 'Selected' : 'Add'"></span>
+                      <span class="badge badge-xs" x-bind:class="hasTag(item) ? 'badge-primary' : 'badge-ghost'" x-text="hasTag(item) ? 'Selected' : 'Add'"></span>
                     </span>
                   </button>
                 </template>
@@ -187,12 +196,12 @@
               <div class="menu menu-sm mt-2 max-h-56 w-full flex-nowrap overflow-x-hidden overflow-y-auto rounded-box bg-base-100 p-0" role="listbox" aria-label="Source filters">
                 <template x-for="item in availableSources()" :key="item.value">
                   <button type="button"
-                          class="flex w-full min-w-0 items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-base-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                          class="flex w-full min-w-0 items-center justify-between gap-3 rounded-md px-2 py-1 text-left text-sm hover:bg-base-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                           x-bind:aria-pressed="hasSource(item.value)"
                           x-bind:aria-label="(hasSource(item.value) ? 'Remove source filter ' : 'Add source filter ') + item.label"
                           x-on:click="toggleSource(item.value)">
-                    <span class="min-w-0 flex-1 truncate" x-text="item.label"></span>
-                    <span class="badge badge-sm shrink-0" x-bind:class="hasSource(item.value) ? 'badge-primary' : 'badge-ghost'" x-text="hasSource(item.value) ? 'Selected' : 'Add'"></span>
+                    <span class="flex min-w-0 flex-1 items-center gap-2"><span class="inline-flex shrink-0" x-html="item.icon"></span><span class="truncate" x-text="item.label"></span></span>
+                    <span class="badge badge-xs shrink-0" x-bind:class="hasSource(item.value) ? 'badge-primary' : 'badge-ghost'" x-text="hasSource(item.value) ? 'Selected' : 'Add'"></span>
                   </button>
                 </template>
               </div>
@@ -200,7 +209,7 @@
           </div>
         </fieldset>
       </div>
-      <div class="divider my-2"></div>
+      <div class="divider my-0"></div>
       <div class="grid gap-3 sm:flex sm:flex-wrap sm:items-center">
         <div class="grid gap-1 sm:flex sm:items-center sm:gap-2">
           <span class="text-xs text-base-content/60">Group by</span>
@@ -209,6 +218,16 @@
             <button type="button" class="btn btn-sm join-item {{if eq .GroupBy "tags"}}btn-primary{{end}}" aria-pressed="{{if eq .GroupBy "tags"}}true{{else}}false{{end}}" x-on:click="setGroupBy('tags')">{{icon "lucide:tag"}}Tag</button>
           </div>
         </div>
+        {{if or .UpCount .DownCount}}
+        <div class="grid gap-1 sm:flex sm:items-center sm:gap-2">
+          <span class="text-xs text-base-content/60">Status</span>
+          <div class="join w-full sm:w-auto">
+            <button type="button" class="btn btn-sm join-item" x-bind:class="statusFilter === '' ? 'btn-primary' : ''" x-bind:aria-pressed="statusFilter === ''" x-on:click="statusFilter = ''">All</button>
+            <button type="button" class="btn btn-sm join-item" x-bind:class="statusFilter === 'up' ? 'btn-primary' : ''" x-bind:aria-pressed="statusFilter === 'up'" x-on:click="statusFilter = 'up'"><span class="status status-success" aria-hidden="true"></span>Up</button>
+            <button type="button" class="btn btn-sm join-item" x-bind:class="statusFilter === 'down' ? 'btn-primary' : ''" x-bind:aria-pressed="statusFilter === 'down'" x-on:click="statusFilter = 'down'"><span class="status status-error" aria-hidden="true"></span>Down</button>
+          </div>
+        </div>
+        {{end}}
         <div class="flex items-center justify-between gap-2 sm:ml-auto sm:justify-start">
           <span class="text-xs text-base-content/60">Sort by</span>
           <div class="dropdown dropdown-end" x-bind:class="sortPickerOpen ? 'dropdown-open' : 'dropdown-close'" x-on:click.outside="sortPickerOpen = false">
@@ -229,13 +248,14 @@
 
 
   {{if .GroupNames}}
-  {{range $groupIndex, $groupName := .GroupNames}}
+  {{range $groupName := .GroupNames}}
   {{$groupServices := index $.Groups $groupName}}
   {{$ids := serviceIDs $groupServices}}
-  <section x-show="groupOnPage({{$groupIndex}}) && groupVisible({{$ids}})" x-transition>
+  <section x-show="groupVisible({{$ids}})" x-transition>
     <div class="grid gap-2 border-b border-base-300 pb-2 sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
       <button type="button" class="flex cursor-pointer items-center gap-2 text-left grow min-w-0 rounded-lg px-2 py-1 -mx-2 hover:bg-base-200 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" data-group="{{$groupName}}" x-on:click="toggleGroup($el.dataset.group)" aria-label="Toggle {{groupLabel . $.GroupBy $groupServices}} group">
         <span class="transition-transform shrink-0 text-base-content/60" data-group="{{$groupName}}" x-bind:class="groupCollapsed($el.dataset.group) ? '-rotate-90' : ''">{{icon "lucide:chevron-down"}}</span>
+        {{if and (eq $.GroupBy "source") $groupServices}}<span class="inline-flex shrink-0">{{sourceIcon (index $groupServices 0).SourceType}}</span>{{end}}
         <p class="text-base font-semibold truncate">{{groupLabel . $.GroupBy $groupServices}}</p>
         <span class="badge badge-ghost badge-sm" x-text="filteredGroupIDs({{$ids}}).length"></span>
       </button>
@@ -248,30 +268,42 @@
                x-show="visibleInGroup($el.dataset.serviceId, {{$ids}}, $el.dataset.group)"
                 x-effect="$el.style.order = groupOrder($el.dataset.serviceId, {{$ids}})"
                x-transition>
-        <div class="card-body gap-3 p-4 sm:gap-4 sm:p-6">
+        <div class="card-body gap-3 p-4 sm:gap-4 sm:p-5">
           {{$logo := logo .Icon .Name .SourceType}}
           <div class="flex items-start gap-3 sm:gap-4">
             {{if eq $logo.Kind "image"}}
             <div class="avatar">
-              <div class="w-10 rounded-lg"><img src="{{$logo.URL}}" alt="{{.Name}} logo" class="object-contain" loading="lazy"></div>
+              <div class="w-9 rounded-lg"><img src="{{$logo.URL}}" alt="{{.Name}} logo" class="object-contain" loading="lazy"></div>
             </div>
             {{else}}
             <div class="avatar avatar-placeholder">
-              <div class="bg-neutral text-neutral-content w-10 rounded-lg"><span class="text-sm">{{$logo.Text}}</span></div>
+              <div class="bg-neutral text-neutral-content w-9 rounded-lg"><span class="text-xs">{{$logo.Text}}</span></div>
             </div>
             {{end}}
             <div class="min-w-0 flex-1">
-              <h3 class="card-title truncate">{{.Name}}</h3>
-              <button class="badge badge-outline badge-sm mt-1 cursor-pointer transition-colors hover:badge-ghost focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" type="button" data-source="{{.SourceID}}" x-on:click="selectSource($el.dataset.source)" aria-label="Filter by source {{sourceLabel .SourceType .Source}}">{{sourceLabel .SourceType .Source}}</button>
+              <div class="flex min-w-0 items-center gap-2">
+                {{template "status-dot" .Status}}
+                <h3 class="card-title truncate text-base">{{.Name}}</h3>
+              </div>
+              {{$status := index $.Sources .SourceID}}
+              <div class="tooltip tooltip-bottom mt-1 max-w-full" data-tip="{{sourceType .SourceType}} source · {{.Source}}{{if not $status.LastLoaded.IsZero}} · {{if $status.Error}}last refresh failed{{else}}synced{{end}} {{timeAgo $status.LastLoaded}}{{end}}">
+                <button class="badge badge-outline badge-sm max-w-full cursor-pointer gap-1 transition-colors hover:badge-ghost focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" type="button" data-source="{{.SourceID}}" x-on:click="selectSource($el.dataset.source)" aria-label="Filter by source {{sourceLabel .SourceType .Source}}">
+                  {{sourceIcon .SourceType}}
+                  <span class="truncate">{{sourceName .SourceType .Source}}</span>
+                  {{if $status.Error}}<span class="status status-warning shrink-0" role="img" aria-label="Last refresh failed"></span>{{end}}
+                </button>
+              </div>
             </div>
-            <div class="tooltip" data-service-id="{{.ID}}" x-bind:data-tip="isFavorite($el.dataset.serviceId) ? 'Unpin' : 'Pin'">
-              <button class="btn btn-ghost btn-sm btn-square" type="button" data-service-id="{{.ID}}" data-service-name="{{.Name}}" x-on:click="toggleFavorite($el.dataset.serviceId)" x-bind:class="isFavorite($el.dataset.serviceId) ? 'text-warning' : 'text-base-content/40'" x-bind:aria-label="(isFavorite($el.dataset.serviceId) ? 'Unpin ' : 'Pin ') + $el.dataset.serviceName">
-                <span data-service-id="{{.ID}}" x-show="isFavorite($el.dataset.serviceId)">{{icon "solar:star-bold"}}</span>
-                <span data-service-id="{{.ID}}" x-show="!isFavorite($el.dataset.serviceId)">{{icon "lucide:star"}}</span>
-              </button>
+            <div class="flex shrink-0 items-center">
+              <div class="tooltip" data-service-id="{{.ID}}" x-bind:data-tip="isFavorite($el.dataset.serviceId) ? 'Unpin' : 'Pin'">
+                <button class="btn btn-ghost btn-sm btn-square" type="button" data-service-id="{{.ID}}" data-service-name="{{.Name}}" x-on:click="toggleFavorite($el.dataset.serviceId)" x-bind:class="isFavorite($el.dataset.serviceId) ? 'text-warning' : 'text-base-content/40'" x-bind:aria-label="(isFavorite($el.dataset.serviceId) ? 'Unpin ' : 'Pin ') + $el.dataset.serviceName">
+                  <span data-service-id="{{.ID}}" x-show="isFavorite($el.dataset.serviceId)">{{icon "solar:star-bold"}}</span>
+                  <span data-service-id="{{.ID}}" x-show="!isFavorite($el.dataset.serviceId)">{{icon "lucide:star"}}</span>
+                </button>
+              </div>
             </div>
           </div>
-          {{if .Description}}<p class="line-clamp-3 text-base-content/80">{{.Description}}</p>{{else}}<p class="text-sm italic text-base-content/50">No description provided.</p>{{end}}
+          {{if .Description}}<p class="line-clamp-3 text-sm text-base-content/80">{{.Description}}</p>{{else}}<p class="text-sm italic text-base-content/50">No description provided.</p>{{end}}
           {{if .Tags}}
           <div class="flex flex-wrap gap-1.5">
             {{range $index, $tag := .Tags}}
@@ -285,8 +317,8 @@
           </div>
           {{end}}
           <div class="mt-auto grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 border-t border-base-300 pt-2 sm:flex">
-            <a class="btn btn-primary btn-sm w-full sm:w-auto" href="{{.URL}}" target="_blank" rel="noopener" data-service-id="{{.ID}}" x-on:click="trackRecent($el.dataset.serviceId)">{{icon "lucide:external-link"}}Open</a>
-            <a class="btn btn-sm btn-soft w-full sm:w-auto" href="/services/{{.ID}}" data-service-id="{{.ID}}" x-on:click="trackRecent($el.dataset.serviceId)">Details</a>
+            <a class="btn btn-primary btn-sm w-full text-xs sm:w-auto" href="{{.URL}}" target="_blank" rel="noopener" data-service-id="{{.ID}}" x-on:click="trackRecent($el.dataset.serviceId)">{{icon "lucide:external-link"}}Open</a>
+            <a class="btn btn-sm btn-soft w-full text-xs sm:w-auto" href="/services/{{.ID}}" data-service-id="{{.ID}}" x-on:click="trackRecent($el.dataset.serviceId)">Details</a>
             <div class="tooltip justify-self-end sm:ml-auto" data-tip="Copy URL">
               <button class="btn btn-ghost btn-sm btn-square" type="button" data-copy="{{.URL}}" x-on:click="copy($el.dataset.copy)" aria-label="Copy {{.Name}} URL">{{icon "lucide:copy"}}</button>
             </div>
@@ -296,10 +328,9 @@
       {{end}}
     </div>
     <div class="mt-4 flex justify-center" data-group="{{$groupName}}" x-show="!groupCollapsed($el.dataset.group) && groupHasMore({{$ids}}, $el.dataset.group)">
-      <button class="btn btn-sm btn-ghost gap-2" type="button" data-group="{{$groupName}}" x-on:click="showMore($el.dataset.group, {{$ids}})">
+      <button class="btn btn-sm btn-ghost gap-2" type="button" data-group="{{$groupName}}" x-on:click="showAll($el.dataset.group)">
         {{icon "lucide:chevron-down"}}
-        <span>Show <span x-text="Math.min(pageSize, groupHiddenCount({{$ids}}, '{{$groupName}}'))"></span> more</span>
-        <span class="text-base-content/60" x-text="'(' + groupHiddenCount({{$ids}}, '{{$groupName}}') + ' remaining)'"></span>
+        <span>Show all <span x-text="filteredGroupIDs({{$ids}}).length"></span></span>
       </button>
     </div>
   </section>
@@ -309,24 +340,10 @@
     {{icon "lucide:search-x"}}
     <div>
       <p class="font-bold">No matching services</p>
-      <div class="text-sm">Try clearing a search term, tag, or source filter.</div>
+      <div class="text-sm">Try clearing a search term, tag, source, or status filter.</div>
     </div>
   </div>
 
-  {{if gt (len .GroupNames) 3}}
-  <div class="flex justify-center mt-4" x-show="!hasFilters() && groupsTotalPages({{len .GroupNames}}) > 1">
-    <div class="join">
-      <button class="btn btn-sm join-item" type="button"
-              x-on:click="prevGroupsPage()"
-              x-bind:disabled="groupsPage <= 1">{{icon "lucide:chevron-left"}}Prev</button>
-      <span class="btn btn-sm join-item pointer-events-none cursor-default bg-base-100 text-base-content opacity-100" aria-live="polite"
-            x-text="groupsPageLabel({{len .GroupNames}})"></span>
-      <button class="btn btn-sm join-item" type="button"
-              x-on:click="nextGroupsPage({{len .GroupNames}})"
-              x-bind:disabled="groupsPage >= groupsTotalPages({{len .GroupNames}})">Next{{icon "lucide:chevron-right"}}</button>
-    </div>
-  </div>
-  {{end}}
   {{else}}
   <div role="alert" class="alert alert-info">
     {{icon "lucide:info"}}

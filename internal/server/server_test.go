@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/adinhodovic/compass/internal/compass"
 	"github.com/adinhodovic/compass/internal/config"
@@ -25,12 +26,14 @@ func (s staticProvider) DroppedServices() []registry.DroppedService {
 	return nil
 }
 func (s staticProvider) DiscoveryExplanations() []registry.ServiceExplanation { return nil }
+func (s staticProvider) StatusProviders() []registry.StatusProviderStatus     { return nil }
 
 type debugProvider struct {
 	services     []compass.Service
 	statuses     []registry.SourceStatus
 	dropped      []registry.DroppedService
 	explanations []registry.ServiceExplanation
+	providers    []registry.StatusProviderStatus
 }
 
 func (p debugProvider) Services() []compass.Service                { return p.services }
@@ -38,6 +41,8 @@ func (p debugProvider) SourceStatuses() []registry.SourceStatus    { return p.st
 func (p debugProvider) DroppedServices() []registry.DroppedService { return p.dropped }
 
 func (p debugProvider) DiscoveryExplanations() []registry.ServiceExplanation { return p.explanations }
+
+func (p debugProvider) StatusProviders() []registry.StatusProviderStatus { return p.providers }
 
 func TestServerRendersHomeAndDetail(t *testing.T) {
 	provider := staticProvider{{
@@ -176,6 +181,86 @@ func TestHomeRendersPinnedAndRecentEmptyStates(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected home to contain %q, got %q", want, body)
 		}
+	}
+}
+
+func TestLayoutRendersDefaultTheme(t *testing.T) {
+	tests := []struct {
+		theme string
+		want  string
+	}{
+		{theme: "system", want: `data-theme="light" data-default-theme="system"`},
+		{theme: "light", want: `data-theme="light" data-default-theme="light"`},
+		{theme: "dark", want: `data-theme="dark" data-default-theme="dark"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.theme, func(t *testing.T) {
+			handler := New(
+				config.Config{UI: config.UIConfig{DefaultTheme: tt.theme}},
+				staticProvider{},
+				discardLogger(),
+			)
+			resp := httptest.NewRecorder()
+			handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/", nil))
+			if !strings.Contains(resp.Body.String(), tt.want) {
+				t.Fatalf("expected layout to contain %q", tt.want)
+			}
+		})
+	}
+}
+
+func TestThemeColorUsesPrimaryColor(t *testing.T) {
+	handler := New(
+		config.Config{UI: config.UIConfig{PrimaryColor: "#0d9488"}},
+		staticProvider{},
+		discardLogger(),
+	)
+
+	home := httptest.NewRecorder()
+	handler.ServeHTTP(home, httptest.NewRequest(http.MethodGet, "/", nil))
+	if !strings.Contains(home.Body.String(), `<meta name="theme-color" content="#0d9488">`) {
+		t.Fatal("expected theme-color meta to use primary color")
+	}
+
+	manifest := httptest.NewRecorder()
+	handler.ServeHTTP(manifest, httptest.NewRequest(http.MethodGet, "/manifest.webmanifest", nil))
+	if !strings.Contains(manifest.Body.String(), `"theme_color":"#0d9488"`) {
+		t.Fatalf(
+			"expected manifest theme_color to use primary color, got %s",
+			manifest.Body.String(),
+		)
+	}
+}
+
+func TestLayoutLinksVersionedStaticAssets(t *testing.T) {
+	handler := New(config.Config{}, staticProvider{}, discardLogger())
+
+	home := httptest.NewRecorder()
+	handler.ServeHTTP(home, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := home.Body.String()
+	appCSS := staticURL("app.css")
+	if !strings.Contains(body, `href="`+appCSS+`"`) {
+		t.Fatalf("expected layout to link %q", appCSS)
+	}
+	if strings.Contains(body, `"/static/app.js"`) {
+		t.Fatal("expected app.js to be linked with a version query")
+	}
+
+	asset := httptest.NewRecorder()
+	handler.ServeHTTP(asset, httptest.NewRequest(http.MethodGet, appCSS, nil))
+	if asset.Code != http.StatusOK {
+		t.Fatalf("expected versioned asset to serve 200, got %d", asset.Code)
+	}
+}
+
+func TestHashStaticFSChangesWithContent(t *testing.T) {
+	a := fstest.MapFS{"app.css": {Data: []byte("a{}")}}
+	b := fstest.MapFS{"app.css": {Data: []byte("b{}")}}
+	if hashStaticFS(a) == hashStaticFS(b) {
+		t.Fatal("expected different content to produce different versions")
+	}
+	if hashStaticFS(a) != hashStaticFS(fstest.MapFS{"app.css": {Data: []byte("a{}")}}) {
+		t.Fatal("expected identical content to produce the same version")
 	}
 }
 
@@ -405,10 +490,15 @@ func TestDebugRendersDroppedServices(t *testing.T) {
 			SourceType: compass.SourceTypeStatic,
 		}},
 		statuses: []registry.SourceStatus{{Name: "manual", Type: compass.SourceTypeStatic}},
-		explanations: []registry.ServiceExplanation{{
-			ID:    "grafana",
-			Steps: []string{"Accepted and published", "ID generated from source and name"},
-		}},
+		explanations: []registry.ServiceExplanation{
+			{
+				ID: "grafana",
+				Steps: []string{
+					"Published to the dashboard",
+					"No ID set, generated one from source and name",
+				},
+			},
+		},
 		dropped: []registry.DroppedService{{
 			Name:       "Wildcard",
 			URL:        "https://*.example.com",
@@ -426,7 +516,7 @@ func TestDebugRendersDroppedServices(t *testing.T) {
 		t.Fatalf("expected /debug to render 200, got %d", resp.Code)
 	}
 	body := resp.Body.String()
-	for _, want := range []string{"Dropped", "Wildcard", "wildcard host excluded", "Returned by this source", "Why included", "ID generated from source and name"} {
+	for _, want := range []string{"Dropped", "Wildcard", "wildcard host excluded", "Returned by this source", "Discovery details", "No ID set, generated one from source and name"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected debug page to contain %q, got %q", want, body)
 		}
@@ -579,8 +669,8 @@ func TestGroupLabelUsesTagWhenGroupedByTags(t *testing.T) {
 		"cluster",
 		compass.GroupBySource,
 		services,
-	); got != "Kubernetes · Cluster" {
-		t.Fatalf("expected source label, got %q", got)
+	); got != "Cluster" {
+		t.Fatalf("expected short source name, got %q", got)
 	}
 	if got := sourceLabel(compass.SourceTypeDNSSD, "lan"); got != "DNS SD · Lan" {
 		t.Fatalf("expected dns_sd source label, got %q", got)
@@ -1055,6 +1145,43 @@ func TestCommandIndexIncludesServiceKeywords(t *testing.T) {
 	}
 }
 
+func TestCommandIndexIncludesServiceLaunchFields(t *testing.T) {
+	data := commandIndex(Base{Services: []compass.Service{
+		{
+			ID:     "grafana",
+			Name:   "Grafana",
+			URL:    "https://grafana.example.test",
+			Icon:   "https://cdn.example.test/grafana.svg",
+			Status: &compass.Status{Up: true},
+		},
+		{ID: "wiki", Name: "Wiki", Status: &compass.Status{Up: false}},
+		{ID: "plain", Name: "Plain"},
+	}})
+
+	var items []struct {
+		URL      string `json:"url"`
+		IconURL  string `json:"iconURL"`
+		IconText string `json:"iconText"`
+		Status   string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(data), &items); err != nil {
+		t.Fatalf("unmarshal command index: %v", err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("expected 3 items, got %+v", items)
+	}
+	if items[0].URL != "https://grafana.example.test" || items[0].IconURL == "" ||
+		items[0].Status != "up" {
+		t.Fatalf("unexpected grafana item: %+v", items[0])
+	}
+	if items[1].URL != "" || items[1].IconText == "" || items[1].Status != "down" {
+		t.Fatalf("unexpected wiki item: %+v", items[1])
+	}
+	if items[2].Status != "" {
+		t.Fatalf("expected no status for unmatched service, got %+v", items[2])
+	}
+}
+
 func writePage(t *testing.T, dir string, name string, title string) {
 	t.Helper()
 	body := strings.Join([]string{"---", "title: " + title, "---", "", "# " + title, ""}, "\n")
@@ -1108,5 +1235,149 @@ func TestDetailHandlerNotFoundForUnknownID(t *testing.T) {
 	handler.ServeHTTP(resp, req)
 	if resp.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d", resp.Code)
+	}
+}
+
+func TestFooterShowsVersionAndLinks(t *testing.T) {
+	Version = "1.2.3"
+	t.Cleanup(func() { Version = "" })
+	handler := New(config.Config{
+		FooterLinks: []config.LinkConfig{{Label: "Status", URL: "https://status.example.com"}},
+	}, staticProvider{}, discardLogger())
+
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/services", nil))
+	body := resp.Body.String()
+	for _, want := range []string{
+		`target="_blank" rel="noopener">Compass</a> 1.2.3`,
+		`<span class="text-base-content/30" aria-hidden="true">·</span><a class="link link-hover" href="https://status.example.com" target="_blank" rel="noopener">Status</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected footer to contain %q", want)
+		}
+	}
+}
+
+func TestNewWarnsWhenGroupChecksTrustAnyCaller(t *testing.T) {
+	gated := []config.SourceConfig{{
+		Type:   compass.SourceTypeStatic,
+		Name:   "private",
+		Access: config.SourceAccessConfig{RequiredGroups: []string{"finance"}},
+	}}
+	tests := []struct {
+		name string
+		cfg  config.Config
+		want bool
+	}{
+		{
+			"open mode with source access",
+			config.Config{Services: config.ServicesConfig{Sources: gated}},
+			true,
+		},
+		{
+			"open mode with debug groups",
+			config.Config{Debug: config.DebugConfig{RequiredGroups: []string{"admins"}}},
+			true,
+		},
+		{"trusted proxies set", config.Config{
+			Auth:     config.AuthConfig{TrustedProxies: []string{"10.0.0.0/8"}},
+			Services: config.ServicesConfig{Sources: gated},
+		}, false},
+		{"required mode", config.Config{
+			Auth:     config.AuthConfig{Required: true},
+			Services: config.ServicesConfig{Sources: gated},
+		}, false},
+		{"no group checks", config.Config{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			New(tt.cfg, staticProvider{}, slog.New(slog.NewTextHandler(&buf, nil)))
+			if got := strings.Contains(
+				buf.String(),
+				"source access or debug required_groups",
+			); got != tt.want {
+				t.Fatalf("warning logged = %v, want %v; logs: %s", got, tt.want, buf.String())
+			}
+		})
+	}
+}
+
+func TestResponsesSetNoSniff(t *testing.T) {
+	handler := New(config.Config{}, staticProvider{}, discardLogger())
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if got := resp.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("expected nosniff, got %q", got)
+	}
+}
+
+func TestDebugHidesRestrictedSourcesWithoutDebugGroups(t *testing.T) {
+	handler := New(config.Config{
+		Auth: config.AuthConfig{GroupsHeader: "X-Forwarded-Groups"},
+		Services: config.ServicesConfig{Sources: []config.SourceConfig{{
+			Type:   compass.SourceTypeStatic,
+			Name:   "private",
+			Access: config.SourceAccessConfig{RequiredGroups: []string{"finance"}},
+		}}},
+	}, debugProvider{
+		services: []compass.Service{
+			{
+				ID:         "payroll",
+				Name:       "Payroll",
+				Source:     "private",
+				SourceType: compass.SourceTypeStatic,
+			},
+			{ID: "wiki", Name: "Wiki", Source: "public", SourceType: compass.SourceTypeStatic},
+		},
+		statuses: []registry.SourceStatus{
+			{Name: "private", Type: compass.SourceTypeStatic, Error: "dial payroll-db.internal"},
+			{Name: "public", Type: compass.SourceTypeStatic},
+		},
+		dropped: []registry.DroppedService{
+			{ID: "ledger", Name: "Ledger", Source: "private", SourceType: compass.SourceTypeStatic},
+		},
+	}, discardLogger())
+
+	tests := []struct {
+		name    string
+		groups  string
+		want    []string
+		notWant []string
+	}{
+		{
+			name:    "anonymous",
+			want:    []string{"Wiki"},
+			notWant: []string{"Payroll", "Ledger", "payroll-db.internal", "finance"},
+		},
+		{
+			name:   "member of source group",
+			groups: "finance",
+			want:   []string{"Wiki", "Payroll", "Ledger", "payroll-db.internal"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/debug", nil)
+			if tt.groups != "" {
+				req.Header.Set("X-Forwarded-Groups", tt.groups)
+			}
+			resp := httptest.NewRecorder()
+			handler.ServeHTTP(resp, req)
+			if resp.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d", resp.Code)
+			}
+			body := resp.Body.String()
+			for _, want := range tt.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("expected debug page to contain %q", want)
+				}
+			}
+			for _, notWant := range tt.notWant {
+				if strings.Contains(body, notWant) {
+					t.Errorf("expected debug page to hide %q", notWant)
+				}
+			}
+		})
 	}
 }

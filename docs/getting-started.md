@@ -100,7 +100,7 @@ tags from the embedded [Catalog](catalog.md), so two fields (`name`,
 
 Browse to `http://localhost:8080/`.
 
-- Search from the dashboard or press `Ctrl+K` for the command palette.
+- Search from the dashboard or press `Ctrl+K` for the command palette. `Enter` opens the service, `Shift+Enter` its Compass detail page.
 - Pin a service with the star button.
 - Open `/debug` to see source health and the raw service data.
 - Open `/metrics` to scrape Compass with Prometheus.
@@ -120,6 +120,7 @@ Multiple sources run side-by-side; the registry merges and deduplicates.
 | Kubernetes          | `kubernetes` | [Sources → Kubernetes](sources.md#kubernetes) |
 | Tailscale           | `tailscale`  | [Sources → Tailscale](sources.md#tailscale)   |
 | Headscale           | `headscale`  | [Sources → Headscale](sources.md#headscale)   |
+| NetBird             | `netbird`    | [Sources → NetBird](sources.md#netbird)       |
 | Anything HTTP+JSON  | `api`        | [Sources → API source](sources.md#api-source) |
 | Hand-curated        | `static`     | [Sources → Static](sources.md#static)         |
 

@@ -116,6 +116,32 @@ services:
 	}
 }
 
+// Source access rules are keyed by the trimmed name, so a padded name left
+// untrimmed would make a restricted source's services look public.
+func TestLoadTrimsSourceNames(t *testing.T) {
+	path := writeConfig(t, `
+organization:
+  name: Compass
+services:
+  sources:
+    - type: static
+      name: " private "
+      access:
+        required_groups: [admins]
+      services:
+        - name: Payroll
+          url: https://payroll.internal
+`)
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got := cfg.Services.Sources[0].Name; got != "private" {
+		t.Fatalf("expected trimmed source name, got %q", got)
+	}
+}
+
 func TestLoadRejectsDuplicateSourceIdentity(t *testing.T) {
 	path := writeConfig(t, `
 organization:
@@ -444,6 +470,30 @@ services:
 	}
 }
 
+func TestLoadRejectsMalformedBcryptHash(t *testing.T) {
+	path := writeConfig(t, `
+organization:
+  name: Compass
+auth:
+  basic:
+    users:
+      - name: admin
+        password_hash: admin:not-a-hash
+services:
+  sources:
+    - type: static
+      name: manual
+      services:
+        - name: Grafana
+          url: https://grafana.local
+`)
+
+	_, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), "not a bcrypt hash") {
+		t.Fatalf("expected malformed hash error, got %v", err)
+	}
+}
+
 func TestLoadExpandsBracedEnvironmentOnly(t *testing.T) {
 	t.Setenv("COMPASS_TEST_URL", "https://grafana.local")
 	path := writeConfig(t, `
@@ -597,4 +647,46 @@ func writeConfig(t *testing.T, content string) string {
 		t.Fatalf("write config: %v", err)
 	}
 	return path
+}
+
+func TestLoadDefaultTheme(t *testing.T) {
+	tests := []struct {
+		name    string
+		ui      string
+		want    string
+		wantErr bool
+	}{
+		{name: "unset defaults to system", ui: "", want: "system"},
+		{name: "light", ui: "ui:\n  default_theme: light\n", want: "light"},
+		{name: "dark", ui: "ui:\n  default_theme: dark\n", want: "dark"},
+		{name: "invalid", ui: "ui:\n  default_theme: auto\n", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeConfig(t, `
+organization:
+  name: Compass
+`+tt.ui+`services:
+  sources:
+    - type: static
+      name: manual
+      services:
+        - name: Grafana
+          url: https://grafana.local
+`)
+			cfg, err := Load(path)
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "ui.default_theme") {
+					t.Fatalf("expected default_theme validation error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if cfg.UI.DefaultTheme != tt.want {
+				t.Fatalf("DefaultTheme = %q, want %q", cfg.UI.DefaultTheme, tt.want)
+			}
+		})
+	}
 }

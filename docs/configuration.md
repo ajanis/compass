@@ -14,6 +14,7 @@ organization:
 
 ui:
   default_group_by: source  # or "tags"
+  default_theme: system     # system (default) | light | dark
   primary_color: "#2563eb"  # any CSS color; defaults to Tailwind blue-600
 
 catalog:
@@ -47,6 +48,10 @@ services:
   sources:
     - type: static
       ...
+
+status:                      # optional; up/down dots from your monitoring
+  - type: prometheus
+    url: http://prometheus:9090
 ```
 
 Everything that contributes to the rendered service list lives under
@@ -75,7 +80,8 @@ passes through.
 | Field              | Notes                                                                      |
 | ------------------ | -------------------------------------------------------------------------- |
 | `default_group_by` | Initial grouping on the homepage: `source` (default) or `tags`.            |
-| `primary_color`    | Sets daisyUI's `--color-primary`. Any CSS-parseable color (hex, `rgb()`, `hsl()`, `oklch()`). The dark-theme variant is auto-derived (same hue, lighter, slightly less chroma) so you only configure one value. Defaults to Tailwind blue-600 (`#2563eb`). |
+| `default_theme`    | Theme shown until a user picks one with the navbar toggle: `system` (default, follows the browser's `prefers-color-scheme`), `light`, or `dark`. A user's toggle choice is remembered in their browser and wins over this. |
+| `primary_color`    | Sets daisyUI's `--color-primary`. Any CSS-parseable color (hex, `rgb()`, `hsl()`, `oklch()`). The dark-theme variant is auto-derived (same hue, at least 72% lightness, muted chroma) so you only configure one value. Defaults to Tailwind blue-600 (`#2563eb`). |
 
 Compass ships only light and dark themes. Pick one primary color; the
 rest of the palette adapts.
@@ -212,9 +218,12 @@ false and configure source access rules under `services.sources[].access`.
 Authenticated users can be recognized by optional Basic auth or by a
 trusted forward-auth proxy that injects the configured user and groups
 headers. If Compass is reachable directly, set `auth.trusted_proxies` so
-only the proxy's identity headers are believed. The binary logs a startup
-warning when `required: true` is paired with an empty list, since spoofed
-`X-Forwarded-User` headers would otherwise be trusted.
+only the proxy's identity headers are believed, and make sure the proxy
+strips client-supplied identity headers on every route, including public
+ones. The binary logs a startup warning when `required: true`, source
+access rules, or `debug.required_groups` are paired with an empty list,
+since spoofed `X-Forwarded-User` / `X-Forwarded-Groups` headers would
+otherwise be trusted.
 
 Basic-auth logout is best-effort because browsers cache Basic credentials.
 Compass exposes `/logout` and shows a Logout link for Basic-auth users, but
@@ -235,10 +244,11 @@ hidden from the rendered navbar. Useful when Compass runs in `auth:
 open` mode and you'd rather not expose the source inventory at all.
 
 Set `debug.required_groups` to keep `/debug` enabled but visible only to
-users in at least one listed group. When unset, any user who can access
-Compass can access `/debug`. Users allowed onto `/debug` see the full
-source inventory, including sources hidden from their normal dashboard
-view by `services.sources[].access`.
+users in at least one listed group. Those users see the full source
+inventory, including sources hidden from their normal dashboard view by
+`services.sources[].access`. When unset, any user who can access Compass
+can access `/debug`, but its rows follow the same source access rules as
+the dashboard.
 
 ## Header and footer links
 
@@ -310,7 +320,7 @@ type-specific config:
 
 | Field              | Notes                                                                |
 | ------------------ | -------------------------------------------------------------------- |
-| `type`             | Required. One of `static`, `docker`, `kubernetes`, `tailscale`, `headscale`, `api`. |
+| `type`             | Required. One of `static`, `docker`, `kubernetes`, `tailscale`, `headscale`, `netbird`, `dns_sd`, `api`. |
 | `name`             | Required. Used as the source instance name (shown in the UI and `/debug`). |
 | `access.required_groups` | Optional. When set, services, details, command search entries, page shortcodes, and debug rows from this source are visible only to users in at least one listed group. Omit it or leave it empty for a public source. |
 | `tags`             | Applied to every service from this source. Per-service tags are appended after these. |
@@ -346,6 +356,64 @@ services:
 See [Sources](sources.md) for the full per-type catalog and second-class
 recipes.
 
+## Status
+
+`status:` reads up/down checks from monitoring you already run and shows
+them as a dot on each service, a summary in the dashboard header, and a
+**Status** filter (`?status=down`). Compass never probes services itself;
+services without a matching check show no dot.
+
+```yaml
+status:
+  # Blackbox exporter: probe_success{instance="https://grafana.home"}.
+  - type: prometheus
+    url: http://prometheus:9090
+
+  # Gatus: the newest result of each endpoint.
+  - type: gatus
+    url: http://gatus:8080
+
+  # Uptime Kuma, scraped by Prometheus.
+  - type: prometheus
+    name: uptime-kuma
+    url: http://prometheus:9090
+    query: monitor_status
+    service: metric.monitor_url
+
+  # Any JSON endpoint.
+  - type: json
+    url: https://health.internal/api/checks
+    headers:
+      Authorization: Bearer ${HEALTH_TOKEN}
+    items: checks
+    service: url
+    up: state
+```
+
+| Field      | Notes |
+| ---------- | ----- |
+| `type`     | `prometheus`, `gatus`, or `json` (default). |
+| `url`      | Required. The Prometheus or Gatus server, or the JSON endpoint. |
+| `name`     | Shown in tooltips and `/debug`. Defaults to `type`; must be unique. |
+| `interval` | Time between fetches. Default `30s`. |
+| `headers`  | Request headers. Redirects are followed only on the same host, so these never reach another server. |
+| `query`    | `prometheus` only. Instant query; default `probe_success`. |
+| `items`    | gjson path to the array of checks. Empty means the response root. |
+| `service`  | gjson path, within a check, to the service's URL, host, or name. |
+| `up`       | gjson path, within a check, to its result. `true`, a non-zero number, or `up`/`ok`/`healthy`/`true`/`1` is up; anything else is down. |
+
+`prometheus` and `gatus` set `items`, `service`, and `up` for you; set any
+of them to override, e.g. `service: name` to match Gatus endpoints by name.
+
+**Matching.** A check's service value is compared by its shape: a URL or
+host against the service host (ports other than 80/443 kept), and a plain
+word against the service name, ignoring case. A URL with a path, such as a
+probe of `https://app/health`, matches a service at that exact URL first
+and otherwise its host. The first matching entry in `status:` wins, and a service
+with several checks shows down if any is down. `/debug` shows what each
+service matched, and keeps a provider's last good result when a fetch
+fails.
+
 ## CLI flags and environment
 
 The binary takes two flags. Anything else lives in `compass.yaml`.
@@ -356,7 +424,7 @@ The binary takes two flags. Anything else lives in `compass.yaml`.
 | `-c`, `--config`           | `COMPASS_CONFIG`         | `compass.yaml` | Path to the config file. Relative or absolute. |
 
 Everything else, including provider credentials, Tailscale OAuth,
-Headscale API keys, Docker host, and Kubernetes bearer tokens, is set in
+Headscale API keys, NetBird access tokens, Docker host, and Kubernetes bearer tokens, is set in
 `compass.yaml`, optionally with `${VAR}` interpolation so secrets come from
 the process environment without templating tooling:
 

@@ -44,18 +44,24 @@ type metadataItem struct {
 }
 
 type serviceJSON struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	URL         string   `json:"url"`
-	Source      string   `json:"source"`
-	SourceType  string   `json:"sourceType"`
-	SourceID    string   `json:"sourceID"`
-	SourceLabel string   `json:"sourceLabel"`
-	PrimaryTag  string   `json:"primaryTag"`
-	Tags        []string `json:"tags"`
-	Description string   `json:"description"`
-	IconURL     string   `json:"iconURL,omitempty"`
-	IconText    string   `json:"iconText,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Source      string `json:"source"`
+	SourceType  string `json:"sourceType"`
+	SourceID    string `json:"sourceID"`
+	SourceLabel string `json:"sourceLabel"`
+	// SourceName and SourceIcon drive the source filter picker. SourceIcon
+	// is server-built markup from a fixed set, rendered with x-html.
+	SourceName  string        `json:"sourceName"`
+	SourceIcon  template.HTML `json:"sourceIcon"`
+	PrimaryTag  string        `json:"primaryTag"`
+	Tags        []string      `json:"tags"`
+	Description string        `json:"description"`
+	IconURL     string        `json:"iconURL,omitempty"`
+	IconText    string        `json:"iconText,omitempty"`
+	// Status is "up", "down", or empty when no status provider matched.
+	Status string `json:"status,omitempty"`
 }
 
 // commandIndex builds the JSON payload that powers the global command palette.
@@ -68,16 +74,35 @@ func commandIndex(b Base) template.JS {
 		Label    string `json:"label"`
 		Section  string `json:"section,omitempty"`
 		Keywords string `json:"keywords,omitempty"`
+		// URL is the service itself; Value stays the detail page.
+		URL      string `json:"url,omitempty"`
+		IconURL  string `json:"iconURL,omitempty"`
+		IconText string `json:"iconText,omitempty"`
+		Status   string `json:"status,omitempty"`
 	}
 	out := make([]item, 0, len(b.Services))
 	for _, s := range b.Services {
-		out = append(out, item{
+		entry := item{
 			Type:     "service",
 			Value:    "/services/" + s.ID,
 			Label:    s.Name,
 			Section:  sourceLabel(s.SourceType, s.Source),
 			Keywords: strings.Join(append([]string{s.Source, s.SourceType}, s.Tags...), " "),
-		})
+			URL:      s.URL,
+		}
+		if s.Status != nil {
+			entry.Status = "down"
+			if s.Status.Up {
+				entry.Status = "up"
+			}
+		}
+		resolved := logo.Resolve(s.Icon, s.Name, s.SourceType)
+		if resolved.Kind == "image" {
+			entry.IconURL = resolved.URL
+		} else {
+			entry.IconText = resolved.Text
+		}
+		out = append(out, entry)
 	}
 	for _, section := range b.Pages {
 		for _, p := range section.Pages {
@@ -118,6 +143,8 @@ func sourceTypeLabel(sourceType string) string {
 		return "Kubernetes"
 	case compass.SourceTypeTailscale:
 		return "Tailscale"
+	case compass.SourceTypeNetbird:
+		return "NetBird"
 	case compass.SourceTypeStatic:
 		return "Static"
 	case compass.SourceTypeAPI:
@@ -142,6 +169,50 @@ func sourceLabel(sourceType, sourceName string) string {
 	return typeLabel + " · " + titleWords(name)
 }
 
+// sourceTypeIcon renders a text-sized (1em) icon for a source type: the
+// vendor logo for platform sources, a monochrome glyph that follows the
+// text color for the rest. Sized inline because Tailwind does not scan Go
+// files for classes.
+func sourceTypeIcon(sourceType string) template.HTML {
+	brand := map[string]string{
+		compass.SourceTypeDocker:     "docker",
+		compass.SourceTypeKubernetes: "kubernetes",
+		compass.SourceTypeTailscale:  "tailscale",
+		compass.SourceTypeHeadscale:  "headscale",
+		compass.SourceTypeNetbird:    "netbird",
+	}
+	sourceType = strings.ToLower(strings.TrimSpace(sourceType))
+	if slug, ok := brand[sourceType]; ok {
+		return template.HTML(fmt.Sprintf(
+			`<img src="%s" alt="" class="shrink-0 object-contain" style="width:1em;height:1em">`,
+			template.HTMLEscapeString(logo.Resolve("dashboardicons:"+slug, "", "").URL),
+		))
+	}
+	glyph := "lucide:server"
+	switch sourceType {
+	case compass.SourceTypeStatic:
+		glyph = "lucide:file-text"
+	case compass.SourceTypeAPI:
+		glyph = "lucide:plug"
+	case compass.SourceTypeDNSSD:
+		glyph = "lucide:radar"
+	}
+	return template.HTML(fmt.Sprintf(
+		`<iconify-icon class="shrink-0" icon="%s" width="1em" height="1em" aria-hidden="true"></iconify-icon>`,
+		glyph,
+	))
+}
+
+// sourceName is the short label for a source: its configured name, or the
+// type label when the name is empty or just repeats the type.
+func sourceName(sourceType, name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.EqualFold(name, sourceType) {
+		return sourceTypeLabel(sourceType)
+	}
+	return titleWords(name)
+}
+
 func groupLabel(group string, mode string, services []compass.Service) string {
 	if group == "untagged" {
 		return "Untagged Services"
@@ -150,7 +221,7 @@ func groupLabel(group string, mode string, services []compass.Service) string {
 		return titleWords(group)
 	}
 	if len(services) > 0 {
-		return sourceLabel(services[0].SourceType, services[0].Source)
+		return sourceName(services[0].SourceType, services[0].Source)
 	}
 	return titleWords(group)
 }
@@ -246,9 +317,17 @@ func servicesJSON(services []compass.Service) template.JS {
 			SourceType:  service.SourceType,
 			SourceID:    service.SourceID(),
 			SourceLabel: sourceLabel(service.SourceType, service.Source),
+			SourceName:  sourceName(service.SourceType, service.Source),
+			SourceIcon:  sourceTypeIcon(service.SourceType),
 			PrimaryTag:  service.PrimaryTag,
 			Tags:        service.Tags,
 			Description: service.Description,
+		}
+		if service.Status != nil {
+			entry.Status = "down"
+			if service.Status.Up {
+				entry.Status = "up"
+			}
 		}
 		if resolved.Kind == "image" {
 			entry.IconURL = resolved.URL

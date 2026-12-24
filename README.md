@@ -1,9 +1,9 @@
-<p align="center">
-  <img src="docs/assets/images/compass-logo.svg" alt="Compass" width="560">
-</p>
+<h1 align="center">
+  <img src="docs/assets/images/compass-logo.svg" alt="Compass: self-hosted homelab dashboard with automatic service discovery" width="560">
+</h1>
 
 <p align="center">
-  <strong>A landing page for your services, dashboards, and documents, discovered automatically from sources such as Docker, Kubernetes, and Tailscale.</strong>
+  <strong>A landing page for your services, dashboards, and documents, discovered automatically from sources such as Docker, Kubernetes, Tailscale, and NetBird.</strong>
 </p>
 
 <p align="center">
@@ -22,8 +22,9 @@
 
 Add a source and Compass renders what is exposed in a server-driven UI with source status, tags, metadata, and operator context. Search, filter, debug, and jump into services without maintaining a pile of hand-written cards.
 
-- Docker, Kubernetes, Tailscale, Headscale, static config, and JSON API sources.
+- Docker, Kubernetes, Tailscale, Headscale, NetBird, static config, and JSON API sources.
 - Source health, refresh status, service metadata, panels, tags, and debug views.
+- Up/down status on service cards from Prometheus, Gatus, or any JSON endpoint you already run.
 - Server-rendered HTML with HTMX, Alpine.js, Tailwind, and daisyUI.
 
 ## Quick start

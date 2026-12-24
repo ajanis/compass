@@ -38,6 +38,12 @@ pages:
 home:
   page: home
 
+# Exercises status providers against the dev Prometheus + blackbox.
+status:
+  - type: prometheus
+    url: http://localhost:9090
+    interval: 15s
+
 services:
   sources:
     # Demonstrates the full Service shape, including catalog-backfilled
@@ -163,6 +169,17 @@ services:
         address: localhost:50443
         api_key: ${HEADSCALE_API_KEY}
         insecure: true
+        url_scheme: http
+        device_tags: [node]
+
+    # Exercises the netbird source over REST. `make dev` exports
+    # NETBIRD_API_TOKEN from the netbird-init bootstrap output.
+    - type: netbird
+      name: netbird
+      tags: [netbird, vpn]
+      netbird:
+        api_url: http://localhost:8086
+        api_token: ${NETBIRD_API_TOKEN}
         url_scheme: http
         device_tags: [node]
 

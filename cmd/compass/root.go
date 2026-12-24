@@ -17,6 +17,8 @@ import (
 	"github.com/adinhodovic/compass/internal/registry"
 	"github.com/adinhodovic/compass/internal/server"
 	"github.com/adinhodovic/compass/internal/source"
+	"github.com/adinhodovic/compass/internal/source/meta"
+	"github.com/adinhodovic/compass/internal/status"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -29,7 +31,7 @@ var (
 var rootCmd = &cobra.Command{
 	Use:   "compass",
 	Short: "Service-discovery dashboard for homelabs",
-	Long:  `Compass discovers services from your homelab (Docker, Kubernetes, Tailscale, Headscale, JSON APIs) and renders them with operational context.`,
+	Long:  `Compass discovers services from your homelab (Docker, Kubernetes, Tailscale, Headscale, NetBird, JSON APIs) and renders them with operational context.`,
 	RunE:  runCompass,
 }
 
@@ -112,8 +114,12 @@ func runCompass(cmd *cobra.Command, args []string) error {
 
 	// Don't share http.DefaultClient — other libraries can mutate it. Cap
 	// individual requests at 30s as belt-and-suspenders alongside the
-	// registry's per-refresh ctx timeout.
-	httpClient := &http.Client{Timeout: 30 * time.Second}
+	// registry's per-refresh ctx timeout. Redirects stay on the configured
+	// host so custom credential headers can't be forwarded elsewhere.
+	httpClient := &http.Client{
+		Timeout:       30 * time.Second,
+		CheckRedirect: meta.SameOriginRedirect,
+	}
 	entries, err := source.BuildSources(cfg, httpClient)
 	if err != nil {
 		return fmt.Errorf("failed to build sources: %w", err)
@@ -123,7 +129,11 @@ func runCompass(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to load catalog: %w", err)
 	}
 
-	reg := registry.NewFromEntries(entries, logger, catalogDB, registryOptionsFromConfig(cfg)...)
+	opts := registryOptionsFromConfig(cfg)
+	for _, st := range cfg.Status {
+		opts = append(opts, registry.WithStatusProviders(status.New(st, httpClient)))
+	}
+	reg := registry.NewFromEntries(entries, logger, catalogDB, opts...)
 	defer func() {
 		if err := reg.Close(); err != nil {
 			logger.Warn("Source close reported errors", "err", err)
@@ -141,6 +151,7 @@ func runCompass(cmd *cobra.Command, args []string) error {
 	defer cancelWatch()
 	reg.Watch(watchCtx)
 
+	server.Version = version
 	handler := server.New(cfg, reg, logger)
 	httpServer := &http.Server{
 		Addr:              listenAddress,

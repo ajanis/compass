@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +29,10 @@ import (
 //go:embed templates
 var templatesFS embed.FS
 
+// Version is the running Compass version shown in the footer. Set by the
+// binary before New; empty in tests and plain `go build`s.
+var Version string
+
 //go:embed static
 var staticFS embed.FS
 
@@ -37,6 +43,7 @@ type ServiceProvider interface {
 	SourceStatuses() []registry.SourceStatus
 	DroppedServices() []registry.DroppedService
 	DiscoveryExplanations() []registry.ServiceExplanation
+	StatusProviders() []registry.StatusProviderStatus
 }
 
 type Server struct {
@@ -89,8 +96,10 @@ type Base struct {
 	CanLogout       bool
 	NotesEditable   bool
 	PrimaryColor    string
+	DefaultTheme    string
 	HeaderLinks     []config.LinkConfig
 	FooterLinks     []config.LinkConfig
+	Version         string
 	Meta            Meta
 }
 
@@ -111,12 +120,22 @@ type homeData struct {
 	GroupBy    string
 	GroupNames []string
 	Groups     map[string][]compass.Service
+	// UpCount and DownCount summarize status provider results in the header;
+	// both zero hides the status summary and filter.
+	UpCount   int
+	DownCount int
+	// Sources maps a service's SourceID to the last refresh of that source,
+	// for the card badge tooltip.
+	Sources map[string]registry.SourceStatus
 }
 
 type detailData struct {
 	Base
 	Service   compass.Service
 	Backlinks []pages.Page
+	// SourceStatus is the last refresh of the service's source, for the
+	// source badge tooltip. Zero when the source is not visible.
+	SourceStatus registry.SourceStatus
 }
 
 type pageData struct {
@@ -132,12 +151,13 @@ type pageData struct {
 
 type debugData struct {
 	Base
-	Statuses      []registry.SourceStatus
-	Groups        map[string][]compass.Service // keyed by source name
-	Explanations  map[string]registry.ServiceExplanation
-	AccessGroups  map[string][]string // keyed by source ID
-	Dropped       []registry.DroppedService
-	DroppedGroups map[string][]registry.DroppedService
+	Statuses        []registry.SourceStatus
+	Groups          map[string][]compass.Service // keyed by source name
+	Explanations    map[string]registry.ServiceExplanation
+	AccessGroups    map[string][]string // keyed by source ID
+	Dropped         []registry.DroppedService
+	DroppedGroups   map[string][]registry.DroppedService
+	StatusProviders []registry.StatusProviderStatus
 }
 
 type servicesAPIResponse struct {
@@ -155,6 +175,15 @@ func New(
 		// config.Load already validates trusted_proxies; reaching here means
 		// the config skipped validation, so a hard failure is appropriate.
 		panic(fmt.Sprintf("auth.trusted_proxies: %v", err))
+	}
+	// Required mode is covered elsewhere: basic auth rejects anonymous callers
+	// and overwrites identity headers, and forward auth warns in authMiddleware.
+	groupGated := len(sourceAccessGroups(cfg.Services.Sources)) > 0 ||
+		len(cfg.Debug.RequiredGroups) > 0
+	if groupGated && !cfg.Auth.Required && len(cfg.Auth.TrustedProxies) == 0 {
+		logger.Warn(
+			"source access or debug required_groups is set without auth.trusted_proxies; any caller can send the groups header and pass those checks if Compass is reachable directly",
+		)
 	}
 	org := resolveOrganization(cfg.Organization)
 	devMode := strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "dev")
@@ -174,6 +203,9 @@ func New(
 			"icon":         logo.IconHTML,
 			"sub":          sub,
 			"sourceLabel":  sourceLabel,
+			"sourceName":   sourceName,
+			"sourceType":   sourceTypeLabel,
+			"sourceIcon":   sourceTypeIcon,
 			"groupLabel":   groupLabel,
 			"serviceIDs":   serviceIDs,
 			"sourceNames":  sourceNames,
@@ -181,6 +213,7 @@ func New(
 			"json":         servicesJSON,
 			"commandIndex": commandIndex,
 			"timeAgo":      timeAgo,
+			"static":       staticURL,
 		}).ParseFS(
 			templatesFS,
 			"templates/layouts/*.html",
@@ -212,8 +245,14 @@ func New(
 	}
 	mux.Handle("/metrics", metrics.Handler())
 
+	handler := authMiddleware(mux, cfg.Auth, matchers, logger)
 	return loggingMiddleware(
-		metricsMiddleware(authMiddleware(mux, cfg.Auth, matchers, logger)),
+		metricsMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// /assets serves operator files; never let a browser sniff them
+			// into HTML or script.
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			handler.ServeHTTP(w, r)
+		})),
 		logger,
 	)
 }
@@ -278,7 +317,8 @@ func metricsMiddleware(next http.Handler) http.Handler {
 		rec := &loggingResponseWriter{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
 		next.ServeHTTP(rec, r)
-		metrics.HTTPRequests.WithLabelValues(route, r.Method, http.StatusText(rec.status)).Inc()
+		metrics.HTTPRequests.WithLabelValues(route, metrics.NormalizeMethod(r.Method), http.StatusText(rec.status)).
+			Inc()
 		metrics.HTTPDuration.WithLabelValues(route).Observe(time.Since(start).Seconds())
 	})
 }
@@ -340,6 +380,19 @@ func (s Server) renderServices(w http.ResponseWriter, r *http.Request) {
 		GroupBy:    groupBy,
 		Groups:     groups,
 		GroupNames: registry.GroupNames(groups),
+		Sources:    map[string]registry.SourceStatus{},
+	}
+	for _, status := range s.visibleSourceStatusesFor(r) {
+		data.Sources[status.Type+"/"+status.Name] = status
+	}
+	for _, service := range base.Services {
+		switch {
+		case service.Status == nil:
+		case service.Status.Up:
+			data.UpCount++
+		default:
+			data.DownCount++
+		}
 	}
 	s.render(w, "home", data)
 }
@@ -366,8 +419,10 @@ func (s Server) baseData(r *http.Request) Base {
 		CanLogout:       len(s.cfg.Auth.Basic.Users) > 0,
 		NotesEditable:   s.notesEditable(r),
 		PrimaryColor:    s.cfg.UI.PrimaryColor,
+		DefaultTheme:    s.cfg.UI.DefaultTheme,
 		HeaderLinks:     s.cfg.HeaderLinks,
 		FooterLinks:     s.cfg.FooterLinks,
+		Version:         Version,
 		Meta: Meta{
 			Title:       org.Name,
 			Description: org.Description,
@@ -448,9 +503,37 @@ func absoluteOrigin(r *http.Request, trustedProxies []trustedProxyMatcher) strin
 	return scheme + "://" + host
 }
 
+// staticVersion is a short hash of every embedded static file. Templates
+// link assets through staticURL, so any asset change yields new URLs and
+// browsers skip their cached copies instead of mixing new HTML with old
+// CSS/JS.
+var staticVersion = hashStaticFS(staticFS)
+
+func hashStaticFS(fsys fs.FS) string {
+	h := sha256.New()
+	_ = fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(fsys, path)
+		if err != nil {
+			return err
+		}
+		h.Write([]byte(path))
+		h.Write(data)
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
+// staticURL returns the versioned URL for an embedded static file.
+func staticURL(name string) string {
+	return "/static/" + name + "?v=" + staticVersion
+}
+
 // staticCacheHeaders sets a 1-day cache header on /static/* in production
-// so browsers don't refetch CSS/JS on every navigation; asset filenames
-// change with each release so the cache invalidates naturally. In dev
+// so browsers don't refetch CSS/JS on every navigation; templates link
+// assets via staticURL, so a release changes the URLs. In dev
 // mode the header flips to no-store, so a hot-reload loop's freshly
 // rebuilt assets show up on the very next refresh.
 func staticCacheHeaders(devMode bool, next http.Handler) http.Handler {
@@ -503,11 +586,17 @@ func (s Server) detail(w http.ResponseWriter, r *http.Request) {
 	if svcLogo := logo.Resolve(svc.Icon, svc.Name, svc.SourceType); svcLogo.Kind == "image" {
 		base.Meta.Image = absoluteImageURL(absoluteOrigin(r, s.trustedProxies), svcLogo.URL)
 	}
-	s.render(w, "detail", detailData{
+	data := detailData{
 		Base:      base,
 		Service:   svc,
 		Backlinks: backlinks,
-	})
+	}
+	for _, status := range s.visibleSourceStatusesFor(r) {
+		if status.Type+"/"+status.Name == svc.SourceID() {
+			data.SourceStatus = status
+		}
+	}
+	s.render(w, "detail", data)
 }
 
 // debug renders an Alloy-style overview of every source's last load
@@ -526,15 +615,39 @@ func (s Server) debug(w http.ResponseWriter, r *http.Request) {
 	dropped := s.provider.DroppedServices()
 	explanations := s.provider.DiscoveryExplanations()
 	statuses := s.provider.SourceStatuses()
+	accessGroups := s.sourceAccess
+	// Without debug.required_groups the page is open to every viewer, so it
+	// must not reveal sources their dashboard hides. Members of the debug
+	// groups are operators and see the full inventory.
+	if len(s.debugGroups) == 0 && len(s.sourceAccess) > 0 {
+		user := s.userFrom(r)
+		visible := func(sourceID string) bool { return s.sourceVisibleTo(sourceID, user) }
+		base.Services = lo.Filter(base.Services, func(svc compass.Service, _ int) bool {
+			return visible(svc.SourceID())
+		})
+		dropped = lo.Filter(dropped, func(d registry.DroppedService, _ int) bool {
+			return visible(d.SourceID())
+		})
+		explanations = lo.Filter(explanations, func(e registry.ServiceExplanation, _ int) bool {
+			return visible(e.SourceType + "/" + e.Source)
+		})
+		statuses = lo.Filter(statuses, func(st registry.SourceStatus, _ int) bool {
+			return visible(st.ID())
+		})
+		accessGroups = lo.PickBy(accessGroups, func(id string, _ []string) bool {
+			return visible(id)
+		})
+	}
 	base.HasSourceErrors = sourceStatusesHaveErrors(statuses)
 	s.render(w, "debug", debugData{
-		Base:          base,
-		Statuses:      statuses,
-		Groups:        registry.Group(base.Services, compass.GroupBySource),
-		Explanations:  explanationMap(explanations),
-		AccessGroups:  s.sourceAccess,
-		Dropped:       dropped,
-		DroppedGroups: groupDroppedServices(dropped),
+		Base:            base,
+		Statuses:        statuses,
+		Groups:          registry.Group(base.Services, compass.GroupBySource),
+		Explanations:    explanationMap(explanations),
+		AccessGroups:    accessGroups,
+		Dropped:         dropped,
+		DroppedGroups:   groupDroppedServices(dropped),
+		StatusProviders: s.provider.StatusProviders(),
 	})
 }
 
@@ -591,7 +704,9 @@ func (s Server) manifest(w http.ResponseWriter, r *http.Request) {
 		"start_url":        "/",
 		"display":          "standalone",
 		"background_color": "#ffffff",
-		"theme_color":      "#570df8",
+	}
+	if s.cfg.UI.PrimaryColor != "" {
+		manifest["theme_color"] = s.cfg.UI.PrimaryColor
 	}
 	if iconURL != "" {
 		manifest["icons"] = []map[string]any{
